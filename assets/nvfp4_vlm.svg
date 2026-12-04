@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" fill="none">
+  <rect width="120" height="80" rx="12" fill="#0b1120"/>
+  <rect x="18" y="16" width="84" height="36" rx="8" stroke="#a855f7" stroke-width="2" fill="#0f172a"/>
+  <rect x="26" y="24" width="12" height="20" rx="2" fill="#a855f7" fill-opacity="0.35" stroke="#c084fc" stroke-width="1.2"/>
+  <rect x="42" y="24" width="12" height="20" rx="2" fill="#a855f7" fill-opacity="0.55" stroke="#c084fc" stroke-width="1.2"/>
+  <rect x="58" y="24" width="12" height="20" rx="2" fill="#38bdf8" fill-opacity="0.45" stroke="#7dd3fc" stroke-width="1.2"/>
+  <circle cx="85" cy="34" r="9" stroke="#34d399" stroke-width="1.8" fill="#064e3b">
+    <animate attributeName="r" values="8.5;9.8;8.5" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="85" cy="34" r="3.2" fill="#34d399"/>
+  <text x="60" y="67" text-anchor="middle" fill="#c084fc" font-family="monospace" font-size="8.5" font-weight="bold">NVFP4 + VISION</text>
+</svg>

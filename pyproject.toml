@@ -1,0 +1,23 @@
+[project]
+name = "latentflow-nvfp4-runtime"
+version = "0.2.0"
+description = "NVFP4 Runtime for LatentFlow: pure-PyTorch in-process NVFP4 (4-bit E2M1 with FP8 block scales) loader and multimodal runtime for Qwen3.5-family and Qwen3-VL checkpoints, for the Studio Assistant and VLM nodes."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+# No packages beyond what LatentFlow itself installs (torch, safetensors, tokenizers, pillow,
+# fastapi, pydantic). Mirrors requirements.txt. LatentFlow reports this list in
+# Settings -> Plugins and never installs it.
+dependencies = []
+
+[tool.latentflow]
+# Plugin API major this module targets. A LatentFlow with a different major (or an older minor)
+# marks the module "incompatible" and runs none of its code.
+api_version = "1.0"
+# The plugin contract has no release number of its own yet: it was developed on top of
+# LatentFlow 1.0.22. This excludes older versions; see "Requirements" in README.md.
+requires_latentflow = ">=1.0.22"
+
+# Lets a bare `pytest` in this folder find the tests. See "Running the tests" in README.md.
+[tool.pytest.ini_options]
+testpaths = ["tests"]

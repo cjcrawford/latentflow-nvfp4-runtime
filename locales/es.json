@@ -1,0 +1,27 @@
+{
+  "nodes": {
+    "nvfp4_vlm": {
+      "title": "Modelo Visión-Lenguaje NVFP4",
+      "description": "Ejecuta Qwen3.8 / Qwen3.5-VL (+Visión) o Qwen3-VL en proceso con NVFP4 de 4 bits en PyTorch puro."
+    }
+  },
+  "ports": {
+    "Dataset Media": "Medios del Dataset",
+    "Prompts": "Prompts",
+    "Generated Sample": "Muestra Generada",
+    "Scored Media": "Medios Puntuados",
+    "Refined Captions": "Subtítulos Refinados",
+    "Reward / Score": "Recompensa / Puntuación"
+  },
+  "params": {
+    "Operating Mode": "Modo de Operación",
+    "Checkpoint Folder or Repo": "Carpeta del Checkpoint o Repo",
+    "Weight Precision": "Precisión de Pesos",
+    "GPU Device": "Dispositivo GPU",
+    "Enable Vision Tower": "Activar Torre de Visión",
+    "Cache NVFP4 Shards on Disk": "Cachear NVFP4 en Disco",
+    "Trigger Prefix": "Prefijo Disparador",
+    "Video Frames": "Fotogramas de Video",
+    "Instruction / Rubric": "Instrucción / Rúbrica"
+  }
+}

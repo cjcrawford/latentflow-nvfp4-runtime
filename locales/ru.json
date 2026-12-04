@@ -1,0 +1,27 @@
+{
+  "nodes": {
+    "nvfp4_vlm": {
+      "title": "Визуально-языковая модель NVFP4",
+      "description": "Запускает Qwen3.8 / Qwen3.5-VL (+зрение) или Qwen3-VL внутри процесса в 4-битном NVFP4 на чистом PyTorch."
+    }
+  },
+  "ports": {
+    "Dataset Media": "Медиа датасета",
+    "Prompts": "Промпты",
+    "Generated Sample": "Сгенерированный сэмпл",
+    "Scored Media": "Оценённые медиа",
+    "Refined Captions": "Улучшенные подписи",
+    "Reward / Score": "Награда / Оценка"
+  },
+  "params": {
+    "Operating Mode": "Режим работы",
+    "Checkpoint Folder or Repo": "Папка чекпоинта или репозиторий",
+    "Weight Precision": "Точность весов",
+    "GPU Device": "Устройство GPU",
+    "Enable Vision Tower": "Включить визуальный энкодер",
+    "Cache NVFP4 Shards on Disk": "Кэшировать NVFP4 на диске",
+    "Trigger Prefix": "Триггер-префикс",
+    "Video Frames": "Кадры видео",
+    "Instruction / Rubric": "Инструкция / Критерии"
+  }
+}

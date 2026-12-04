@@ -1,0 +1,3 @@
+# nvfp4_runtime needs no pip packages beyond LatentFlow's own dependencies
+# (torch, safetensors, tokenizers, pillow, fastapi, pydantic).
+# Nothing is installed from this file. Mirrors [project] dependencies in pyproject.toml.

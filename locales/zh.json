@@ -1,0 +1,27 @@
+{
+  "nodes": {
+    "nvfp4_vlm": {
+      "title": "NVFP4 视觉语言模型",
+      "description": "使用纯 PyTorch 4位 NVFP4 进程内运行 Qwen3.8 / Qwen3.5-VL (+视觉) 或 Qwen3-VL。"
+    }
+  },
+  "ports": {
+    "Dataset Media": "数据集媒体",
+    "Prompts": "提示词",
+    "Generated Sample": "生成样本",
+    "Scored Media": "已评分媒体",
+    "Refined Captions": "优化标注",
+    "Reward / Score": "奖励 / 评分"
+  },
+  "params": {
+    "Operating Mode": "运行模式",
+    "Checkpoint Folder or Repo": "权重目录或仓库",
+    "Weight Precision": "权重精度",
+    "GPU Device": "GPU 设备",
+    "Enable Vision Tower": "启用视觉编码器",
+    "Cache NVFP4 Shards on Disk": "磁盘缓存 NVFP4 分片",
+    "Trigger Prefix": "触发词前缀",
+    "Video Frames": "视频采样帧数",
+    "Instruction / Rubric": "指令 / 评分标准"
+  }
+}
