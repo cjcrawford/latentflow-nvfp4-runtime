@@ -1,6 +1,6 @@
 [project]
 name = "latentflow-nvfp4-runtime"
-version = "0.2.0"
+version = "0.2.1"
 description = "NVFP4 Runtime for LatentFlow: pure-PyTorch in-process NVFP4 (4-bit E2M1 with FP8 block scales) loader and multimodal runtime for Qwen3.5-family and Qwen3-VL checkpoints, for the Studio Assistant and VLM nodes."
 readme = "README.md"
 license = { text = "MIT" }

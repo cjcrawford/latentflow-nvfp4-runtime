@@ -134,7 +134,7 @@ function renderNvfp4Modal(container, api) {
       h('input', { type: 'checkbox', checked, style: { accentColor: 'var(--lf-plugin-accent)' } });
     const visToggle = checkbox(cfg.enable_vision !== false);
     const cacheToggle = checkbox(Boolean(cfg.cache_quantized_on_disk));
-    const trainToggle = checkbox(cfg.allow_during_training !== false);
+    const trainToggle = checkbox(cfg.allow_during_training === true);
 
     const badgeColor = state.loaded ? OK_COLOR : ACCENT;
     const statusBadge = h(

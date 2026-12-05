@@ -143,7 +143,7 @@ Settings are stored in LatentFlow's SQLite database (`app_config`, key
 | `search_dir` | empty | Folder scanned (itself and one level down) for checkpoints to list. |
 | `enable_vision` | `true` | Load the vision tower. |
 | `cache_quantized_on_disk` | `false` | Use the disk cache. |
-| `allow_during_training` | `true` | Let the assistant answer while a training run is active. |
+| `allow_during_training` | `false` | Let the assistant answer while a training run is active. Off by default, as in LatentFlow itself. |
 
 **Environment variables:** the module reads none itself. It uses LatentFlow's database
 (`LATENTFLOW_DB_PATH`), and when given a Hub repo id it downloads through LatentFlow's download
@@ -173,8 +173,9 @@ You should know about these before installing it:
    model and a checkpoint is saved here, the saved checkpoint is used.
 2. **Assistant during training.** LatentFlow normally refuses local assistant replies while a
    training run is active, because both share the GPU. Through this runtime that check is replaced
-   by the `allow_during_training` setting, which defaults to **on**. Turn it off if the assistant
-   and your training runs share one GPU and memory is tight.
+   by the `allow_during_training` setting, which defaults to **off**, the same as LatentFlow's own
+   behaviour. Turn it on only if you know the GPU has memory for both; an out-of-memory error in
+   the middle of a run can cost hours.
 3. **Tool calls.** The local provider's reply parser also accepts
    `<tool_call><function=...>` blocks, in addition to LatentFlow's own format.
 4. **Assistant model list.** Discovered local checkpoints and the saved checkpoint are added to

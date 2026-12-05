@@ -37,7 +37,7 @@ DEFAULT_NVFP4_CONFIG: dict[str, Any] = {
     "search_dir": "",
     "enable_vision": True,
     "cache_quantized_on_disk": False,
-    "allow_during_training": True,
+    "allow_during_training": False,
 }
 
 _XML_TOOL_RE = re.compile(
@@ -328,7 +328,7 @@ def install_hooks() -> None:
 
         from latentflow.main import trainer
 
-        if trainer.status == "running" and not cfg.get("allow_during_training", True):
+        if trainer.status == "running" and not cfg.get("allow_during_training", False):
             raise AssistantError(
                 "Training is active and NVFP4 'Allow During Training' is disabled. Enable it in the Model Map & NVFP4 modal or wait for the run."
             )
