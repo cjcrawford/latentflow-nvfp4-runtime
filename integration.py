@@ -79,10 +79,38 @@ def save_nvfp4_config(updates: dict[str, Any], *, bind_assistant: bool = False) 
     return cfg
 
 
+def _location_roots() -> list[Path]:
+    """The enabled model locations of a LatentFlow that has them (Settings > Model locations)."""
+    try:
+        from latentflow.core import model_locations
+    except ImportError:
+        return []
+    try:
+        return [root for root, loc in model_locations.readable_roots() if loc.get("kind") != "huggingface_cache"]
+    except Exception:
+        return []
+
+
+def _checkpoint_folders(root: Path, depth: int = 2) -> list[Path]:
+    """`root` and the folders up to `depth` levels below it (org/model layouts), hidden ones skipped."""
+    out, level = [root], [root]
+    for _ in range(depth):
+        below: list[Path] = []
+        for folder in level:
+            try:
+                below += [d for d in sorted(folder.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+            except OSError:
+                continue
+        out += below
+        level = below
+    return out[:2000]
+
+
 def discover_local_vlms(search_dir: str | None = None) -> list[dict[str, Any]]:
     cfg = load_nvfp4_config()
     roots = []
-    for candidate in (search_dir, cfg.get("search_dir"), str(Path(cfg.get("model_path", "")).parent)):
+    for candidate in (search_dir, cfg.get("search_dir"), str(Path(cfg.get("model_path", "")).parent) if cfg.get("model_path") else "",
+                      *_location_roots()):
         if candidate:
             p = Path(candidate).expanduser()
             if p.is_dir() and p not in roots:
@@ -91,8 +119,7 @@ def discover_local_vlms(search_dir: str | None = None) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     seen: set[Path] = set()
     for root in roots:
-        dirs = [root, *[d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith(".")]]
-        for d in dirs:
+        for d in _checkpoint_folders(root):
             resolved = d.resolve()
             if resolved in seen:
                 continue
@@ -330,7 +357,7 @@ def install_hooks() -> None:
 
         if trainer.status == "running" and not cfg.get("allow_during_training", False):
             raise AssistantError(
-                "Training is active and NVFP4 'Allow During Training' is disabled. Enable it in the Model Map & NVFP4 modal or wait for the run."
+                "Training is active and NVFP4 'Allow During Training' is disabled. Enable it in the NVFP4 Runtime settings or wait for the run."
             )
 
         listed = "\n".join(

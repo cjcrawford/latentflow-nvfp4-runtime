@@ -1,6 +1,6 @@
 [project]
 name = "latentflow-nvfp4-runtime"
-version = "0.2.1"
+version = "0.3.0"
 description = "NVFP4 Runtime for LatentFlow: pure-PyTorch in-process NVFP4 (4-bit E2M1 with FP8 block scales) loader and multimodal runtime for Qwen3.5-family and Qwen3-VL checkpoints, for the Studio Assistant and VLM nodes."
 readme = "README.md"
 license = { text = "MIT" }
@@ -11,12 +11,13 @@ requires-python = ">=3.11"
 dependencies = []
 
 [tool.latentflow]
-# Plugin API major this module targets. A LatentFlow with a different major (or an older minor)
-# marks the module "incompatible" and runs none of its code.
+# Module routers (`register_module_router`) arrived in LatentFlow 1.0.27, the oldest version this
+# release is tested on. LatentFlow does not read this table yet; it documents the requirement and
+# is ready for a host that checks it.
+requires_latentflow = ">=1.0.27"
+# Plugin API major of the UI contract that `web/index.js` targets. No released LatentFlow ships
+# that contract; the module registers its UI only on a host that offers it.
 api_version = "1.0"
-# The plugin contract has no release number of its own yet: it was developed on top of
-# LatentFlow 1.0.22. This excludes older versions; see "Requirements" in README.md.
-requires_latentflow = ">=1.0.22"
 
 # Lets a bare `pytest` in this folder find the tests. See "Running the tests" in README.md.
 [tool.pytest.ini_options]

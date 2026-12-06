@@ -1,8 +1,9 @@
-"""LatentFlow Custom Module: Pure-PyTorch In-Process NVFP4 VLM Runtime (`nvfp4_runtime`), plugin API 1.x.
+"""LatentFlow Custom Module: Pure-PyTorch In-Process NVFP4 VLM Runtime (`nvfp4_runtime`), for LatentFlow 1.0.27+.
 
-Registers via LatentFlow's custom_modules lifecycle (docs/CUSTOM_MODULES.md in LatentFlow):
-- `register_module_router`: `/api/custom-modules/nvfp4/*` endpoints
+Registers via LatentFlow's custom_modules loader (custom_modules/README.md in LatentFlow):
+- `register_module_router`: `/api/custom-modules/nvfp4-runtime/*` endpoints (LatentFlow 1.0.27+)
 - `register_ui_extension` + `web/index.js`: "NVFP4 Runtime" top bar button, modal and Node Inspector widget
+  (only on a host with a plugin UI; no released LatentFlow has one)
 - `@register_node` + `@executor`: `nvfp4_vlm` workflow node
 - `install_hooks()`: patches the Studio Assistant's local provider and model list, and the
   `vlm_critic` node / VLM sessions, so they can use this runtime (see README, "What it changes in
@@ -17,7 +18,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from latentflow.core.custom_modules import UIExtensionSpec, register_module_router, register_ui_extension
+import latentflow.core.custom_modules as _host
 from latentflow.core.registry import BaseNode, NodeRegistry, register_node
 from latentflow.core.types import GraphNode, NodeSpec, ParamSpec, PortSpec, PortType
 from latentflow.engine.data_pipeline import Item
@@ -27,18 +28,31 @@ from latentflow.vlm import SCORING_REQUEST, VlmAnswer, parse_score
 from .api import router
 from .integration import get_or_load_session, install_hooks, load_nvfp4_config
 
-register_module_router(router)
-register_ui_extension(
-    UIExtensionSpec(
-        id="nvfp4_runtime",
-        title="NVFP4 Runtime",
-        subtitle="In-process pure-PyTorch 4-bit NVFP4 loader for Qwen3.8-VL & Qwen3-VL Assistant and VLM nodes",
-        icon="cpu",
-        accent="#a855f7",
-        slot="topbar",
-        max_width="860px",
+# The host decides what a module can register. A LatentFlow without module routers or without the
+# plugin UI still gets the node, the Assistant hook and the VLM session hook; see README, "Requirements".
+# LatentFlow 1.0.27 has module routers and no plugin UI.
+HAS_ROUTER = hasattr(_host, "register_module_router")
+HAS_UI = hasattr(_host, "register_ui_extension") and hasattr(_host, "UIExtensionSpec")
+
+# LatentFlow imports a module as `latentflow_custom_<folder>` and accepts a router only during that
+# import. pytest imports this folder a second time under its bare name (see tests/conftest.py); that
+# copy registers nothing with the host.
+LOADED_BY_HOST = __name__.startswith("latentflow_custom_")
+
+if HAS_ROUTER and LOADED_BY_HOST:
+    _host.register_module_router(router)
+if HAS_UI and LOADED_BY_HOST:
+    _host.register_ui_extension(
+        _host.UIExtensionSpec(
+            id="nvfp4_runtime",
+            title="NVFP4 Runtime",
+            subtitle="In-process pure-PyTorch 4-bit NVFP4 loader for Qwen3.8-VL & Qwen3-VL Assistant and VLM nodes",
+            icon="cpu",
+            accent="#a855f7",
+            slot="topbar",
+            max_width="860px",
+        )
     )
-)
 
 
 if NodeRegistry.get("nvfp4_vlm") is None:

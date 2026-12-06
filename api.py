@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from .integration import get_or_load_session, load_nvfp4_config, runtime_state, save_nvfp4_config, unload_active_session
 
-router = APIRouter(prefix="/api/custom-modules/nvfp4", tags=["custom:nvfp4_runtime"])
+router = APIRouter(prefix="/api/custom-modules/nvfp4-runtime", tags=["custom:nvfp4_runtime"])
 
 
 class Nvfp4SaveBody(BaseModel):

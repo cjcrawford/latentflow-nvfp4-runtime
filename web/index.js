@@ -9,13 +9,13 @@
  *
  * Styling uses only the plugin style contract (`lf-plugin-*` classes, `var(--lf-plugin-*)` tokens)
  * and inline styles, never raw Tailwind utilities. It only calls this module's own routes under
- * `/api/custom-modules/nvfp4/`.
+ * `/api/custom-modules/nvfp4-runtime/`.
  *
  * Trust note: this script runs with full Studio page privileges.
  */
 
 const MODULE = 'nvfp4_runtime';
-const API = '/api/custom-modules/nvfp4';
+const API = '/api/custom-modules/nvfp4-runtime';
 const ACCENT = '#a855f7';
 const OK_COLOR = '#10b981';
 const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
