@@ -16,10 +16,16 @@ The module folder must be named `nvfp4_runtime`.
 
 ## What it does
 
-- **NVFP4 weights in plain PyTorch.** Linear layers are stored as 4-bit E2M1 codes with one FP8
-  (E4M3) scale per block of 16 values and one FP32 scale per tensor. Each forward pass decodes the
-  layer's weight with a lookup table and calls an ordinary `F.linear`. No custom CUDA kernels and
-  no `transformers`, `diffusers` or `peft`.
+- **NVFP4 weights.** Linear layers are stored as 4-bit E2M1 codes with one FP8 (E4M3) scale per
+  block of 16 values and one FP32 scale per tensor. Each forward pass decodes the layer's weight and
+  calls an ordinary `F.linear`. The decode uses [comfy-kitchen](https://pypi.org/project/comfy-kitchen/)'s
+  CUDA kernel when that package is installed, and a plain PyTorch lookup table otherwise (same
+  values, about three times slower). No `transformers`, `diffusers` or `peft`.
+- **Chunked prompt reading.** The linear-attention layers read a prompt in chunks of 64 tokens
+  (the chunked form of the gated delta rule) instead of one token at a time.
+- **Prompt reuse.** The model's state after the system prompt, and after the conversation so far,
+  is kept. A prompt that starts the same way continues from there, so the assistant's system
+  prompt and tool list are read once, not on every turn.
 - **Quantizes while loading.** A BF16 / FP16 / FP32 checkpoint is read shard by shard and
   quantized on the GPU, so the full-precision model never has to fit in memory at once.
   Checkpoints already stored in ComfyUI's `nvfp4` format are loaded as they are. Quantized shards
@@ -38,7 +44,7 @@ The module folder must be named `nvfp4_runtime`.
 | :--- | :--- |
 | LatentFlow | 1.0.27 or newer (the first version with module routers). Tested on 1.0.27. |
 | Python | 3.11 or newer (same as LatentFlow) |
-| pip packages | None beyond LatentFlow's own (`torch`, `safetensors`, `tokenizers`, `pillow`, `fastapi`, `pydantic`). `requirements.txt` is empty on purpose. |
+| pip packages | `comfy-kitchen>=0.2.42` (also in LatentFlow's own optional `quantization` extra), for the fast decode. Everything else is LatentFlow's own (`torch`, `safetensors`, `tokenizers`, `pillow`, `fastapi`, `pydantic`). Without comfy-kitchen the module still runs, about three times slower per token. |
 | PyTorch | Whatever LatentFlow requires (`torch>=2.5`). The module uses the `torch.float8_e4m3fn` dtype, the `torch.device("meta")` context and `load_state_dict(assign=True)`. |
 | GPU | A CUDA GPU is required for `nvfp4` and `int8`. Without CUDA the loader falls back to unquantized float32 on the CPU, which is only practical for very small models. No special FP4 hardware support is needed or used. |
 | GPU memory | Depends on the model. The module's own UI text quotes about 16 GB (`nvfp4`), 28 GB (`int8`) and 54 GB (`bf16`) for a 27B model. Treat these as the author's figures for one model, not guarantees; `GET /state` reports the measured size once a model is loaded. Measured on LatentFlow 1.0.27: a 27B Qwen3.5-family checkpoint (52 GB of BF16 shards) quantized and loaded in about 200 seconds and held 16.65 GB of weights, 19 GB in use on the GPU. |
@@ -77,7 +83,15 @@ On Docker, RunPod or Vast.ai, where only `workspace/` persists, clone into the w
 git clone https://github.com/cjcrawford/latentflow-nvfp4-runtime workspace/custom_modules/nvfp4_runtime
 ```
 
-There are no dependencies to install. Restart LatentFlow. `GET /api/custom-modules` should list
+Install the one dependency into LatentFlow's environment, then restart LatentFlow:
+
+```bash
+backend/.venv/bin/python -m pip install "comfy-kitchen>=0.2.42"
+# or: uv pip install --python backend/.venv/bin/python "comfy-kitchen>=0.2.42"
+```
+
+(Starting LatentFlow with `LATENTFLOW_AUTO_INSTALL_MODULES=true` installs it from the module's
+`requirements.txt` instead.) `GET /api/custom-modules` should list
 the module with status `loaded` and its four routes. Nothing is loaded onto the GPU and nothing is
 downloaded until you preload a model or something asks it to generate.
 
@@ -247,21 +261,33 @@ cd /path/to/LatentFlow/backend
 .venv/bin/pytest ../custom_modules/nvfp4_runtime
 ```
 
-The tests run on the CPU. They quantize a small random linear layer and check its output against
+The tests run on the CPU, except one that needs a CUDA GPU and comfy-kitchen and is skipped
+without them (it checks that the kernel and the lookup table decode the same weights). They quantize a small random linear layer and check its output against
 the full-precision layer, check the `<tool_call>` parser, and check that checkpoint folders are
-found two levels below a search folder. They do not load a model.
+found two levels below a search folder, check that a prompt continued from a kept state gives
+the same result as reading it whole, and check that the chunked linear-attention recurrence
+matches the token-by-token one. They do not load a model.
 `tests/conftest.py` points LatentFlow at a temporary SQLite database.
 
 ## Known limitations
 
 - There is no settings screen on LatentFlow 1.0.27: dtype, GPU, vision and the disk cache are set
   through the API. `web/index.js` is not loaded by any released LatentFlow and is untested there.
-- The automated tests cover the quantized linear layer, the tool-call parser and checkpoint
-  discovery only. Loading and generating was checked by hand for 0.3.0, on LatentFlow 1.0.27 with
+- The automated tests cover the quantized linear layer, the tool-call parser, checkpoint
+  discovery and prompt reuse only. Loading and generating was checked by hand for 0.4.0, on LatentFlow 1.0.27 with
   one 27B Qwen3.5-family checkpoint on one GPU: text replies and tool calls through the assistant.
   Images, video, the `nvfp4_vlm` node, `int8`, `bf16`, Qwen3-VL checkpoints and pre-quantized
   ComfyUI `nvfp4` files were not exercised in that check.
-- NVFP4 here saves memory, not time: weights are decoded on every forward pass.
+- NVFP4 here saves memory, not time: weights are decoded on every forward pass. Measured for 0.4.0
+  with a 27B checkpoint on an RTX PRO 6000 Blackwell: about 9 tokens per second in `nvfp4` with
+  comfy-kitchen (17 GB), about 3 without it, and about 15 in `bf16` (51 GB). If the model fits in
+  `bf16`, that is the faster choice.
+- The Blackwell FP4 tensor-core multiply (`scaled_mm_nvfp4`, weights and activations both in 4
+  bits) is not used. Tried end to end for 0.4.0, it was slower than decode-then-multiply when
+  generating one token at a time, and it adds about 9% error per layer on random data.
+- The first prompt after a model loads, or after the system prompt changes, is read whole: about
+  4 seconds for the assistant's prompt with a 27B model. Later prompts continue from the kept
+  state and start answering in well under a second.
 - The disk cache does not help for checkpoints that are already in ComfyUI `nvfp4` format: their
   quantized layers are not written to the cache, so the checkpoint is read again on every load.
   Leave caching off for those.

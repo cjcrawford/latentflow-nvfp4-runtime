@@ -1,14 +1,14 @@
 [project]
 name = "latentflow-nvfp4-runtime"
-version = "0.3.0"
+version = "0.4.0"
 description = "NVFP4 Runtime for LatentFlow: pure-PyTorch in-process NVFP4 (4-bit E2M1 with FP8 block scales) loader and multimodal runtime for Qwen3.5-family and Qwen3-VL checkpoints, for the Studio Assistant and VLM nodes."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-# No packages beyond what LatentFlow itself installs (torch, safetensors, tokenizers, pillow,
-# fastapi, pydantic). Mirrors requirements.txt. LatentFlow reports this list in
-# Settings -> Plugins and never installs it.
-dependencies = []
+# comfy-kitchen supplies the CUDA kernel that decodes NVFP4 weights. The module runs without it,
+# several times slower. Mirrors requirements.txt. LatentFlow installs it from requirements.txt
+# only when started with LATENTFLOW_AUTO_INSTALL_MODULES=true.
+dependencies = ["comfy-kitchen>=0.2.42"]
 
 [tool.latentflow]
 # Module routers (`register_module_router`) arrived in LatentFlow 1.0.27, the oldest version this

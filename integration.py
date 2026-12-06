@@ -222,6 +222,7 @@ class NVFP4Session:
             return 0.0
         total = sum(t.numel() * t.element_size() for t in self.model.parameters())
         total += sum(b.numel() * b.element_size() for b in self.model.buffers())
+        total += sum(m.scale_bytes() for m in self.model.modules() if hasattr(m, "scale_bytes"))
         return round(total / (1024**3), 2)
 
     def close(self) -> None:

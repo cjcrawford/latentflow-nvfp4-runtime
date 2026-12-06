@@ -3,7 +3,8 @@
 Supports:
 1. Streaming shard-by-shard quantization of BF16/FP16/FP32 checkpoints directly onto GPU with chunked peak memory (<100 MB temporary buffer).
 2. Pre-quantized ComfyUI ``nvfp4`` checkpoints (untiling cuBLAS block scales once at load time).
-3. Fast 256-entry byte-pair LUT dequantization directly in activation dtype (BF16/FP16) with chunked execution for large vocab heads (e.g. 248K ``lm_head``).
+3. Decoding with comfy-kitchen's CUDA ``dequantize_nvfp4`` kernel when the package is installed, and with a 256-entry
+   byte-pair lookup table otherwise (same values, several times slower); chunked for large vocab heads (e.g. 248K ``lm_head``).
 """
 
 from __future__ import annotations
@@ -24,6 +25,27 @@ _MIDPOINTS = (0.25, 0.75, 1.25, 1.75, 2.5, 3.5, 5.0)
 _PAIR_LUTS: dict[tuple[torch.device, torch.dtype], Tensor] = {}
 _ROW_CHUNK_QUANT = 4096
 _ROW_CHUNK_FORWARD = 65536
+
+
+_KITCHEN: list = []  # [module or None] once looked up
+_KITCHEN_DTYPES = (torch.bfloat16, torch.float16, torch.float32)
+
+
+def kitchen():
+    """comfy-kitchen when its CUDA NVFP4 kernels can be used here, else None (the layers then decode
+    with the lookup table below, which is several times slower)."""
+    if not _KITCHEN:
+        found = None
+        try:
+            import comfy_kitchen
+
+            cuda = comfy_kitchen.list_backends().get("cuda") or {}
+            if cuda.get("available") and not cuda.get("disabled") and "dequantize_nvfp4" in cuda.get("capabilities", ()):
+                found = comfy_kitchen
+        except Exception:
+            found = None
+        _KITCHEN.append(found)
+    return _KITCHEN[0]
 
 
 def _up(value: int, step: int = _BLOCK) -> int:
@@ -97,6 +119,32 @@ class FastNVFP4Linear(nn.Module):
             self.bias = nn.Parameter(torch.empty(out_features, dtype=torch.bfloat16), requires_grad=False)
         else:
             self.register_parameter("bias", None)
+        # Block scales in the cuBLAS tiled order comfy-kitchen reads, one tensor per row chunk; made on
+        # first use on a GPU with comfy-kitchen, after which `block_scales` is no longer held.
+        self._tiled: list[Tensor] | None = None
+
+    @property
+    def _row_chunk(self) -> int:
+        return _ROW_CHUNK_FORWARD if self.out_features > _ROW_CHUNK_FORWARD else self.rows
+
+    def scale_bytes(self) -> int:
+        return sum(t.numel() for t in self._tiled) if self._tiled is not None else 0
+
+    def _weight(self, r0: int, r1: int, dtype: torch.dtype) -> Tensor:
+        """Rows ``r0:r1`` of the weight in ``dtype``: comfy-kitchen's CUDA kernel when it can be used,
+        the lookup table otherwise. Both give the same values."""
+        lib = kitchen() if self.packed.is_cuda and dtype in _KITCHEN_DTYPES else None
+        if lib is None or (self._tiled is None and self.block_scales.numel() == 0):
+            return self._decode_slice(r0, r1, dtype)
+        if self._tiled is None:
+            step = self._row_chunk
+            tiled = [lib.to_blocked(self.block_scales[a : a + step], flatten=False).contiguous() for a in range(0, self.rows, step)]
+            out = lib.dequantize_nvfp4(self.packed[r0:r1], self.tensor_scale, tiled[r0 // step], output_type=dtype)
+            self._tiled = tiled  # only once the kernel has worked: the plain scales are dropped here
+            self.block_scales = self.block_scales.new_empty((0, self.block_scales.shape[1]))
+            return out[:, : self.in_features]
+        out = lib.dequantize_nvfp4(self.packed[r0:r1], self.tensor_scale, self._tiled[r0 // self._row_chunk], output_type=dtype)
+        return out[:, : self.in_features]
 
     def load_quantized(
         self,
@@ -120,10 +168,10 @@ class FastNVFP4Linear(nn.Module):
 
     def _decode_slice(self, r0: int, r1: int, dtype: torch.dtype) -> Tensor:
         lut = _pair_lut(self.packed.device, dtype)
-        p_slice = self.packed[r0:r1]
-        vals = lut[p_slice.long()].reshape(r1 - r0, self.cols // _BLOCK, _BLOCK)
+        # int32 indices and an in-place scale: half the index traffic of int64 and one copy less per decode
+        vals = F.embedding(self.packed[r0:r1].int(), lut).reshape(r1 - r0, self.cols // _BLOCK, _BLOCK)
         scales = (self.block_scales[r0:r1].float() * self.tensor_scale).to(dtype).unsqueeze(-1)
-        return (vals * scales).reshape(r1 - r0, self.cols)[:, : self.in_features]
+        return vals.mul_(scales).reshape(r1 - r0, self.cols)[:, : self.in_features]
 
     def forward(self, x: Tensor) -> Tensor:
         compute_dtype = x.dtype if x.is_floating_point() else torch.bfloat16
@@ -131,7 +179,7 @@ class FastNVFP4Linear(nn.Module):
             x = x * self.smoothing.to(compute_dtype)
 
         if self.out_features <= _ROW_CHUNK_FORWARD:
-            weight = self._decode_slice(0, self.rows, compute_dtype)[: self.out_features]
+            weight = self._weight(0, self.rows, compute_dtype)[: self.out_features]
             bias = None if self.bias is None else self.bias.to(compute_dtype)
             return F.linear(x.to(compute_dtype), weight, bias)
 
@@ -143,7 +191,7 @@ class FastNVFP4Linear(nn.Module):
             valid_end = min(r1, self.out_features) - r0
             if valid_end <= 0:
                 break
-            w_chunk = self._decode_slice(r0, r1, compute_dtype)[:valid_end]
+            w_chunk = self._weight(r0, r1, compute_dtype)[:valid_end]
             b_chunk = None if self.bias is None else self.bias[r0 : r0 + valid_end].to(compute_dtype)
             outs.append(F.linear(x_cast, w_chunk, b_chunk))
         return torch.cat(outs, dim=-1)

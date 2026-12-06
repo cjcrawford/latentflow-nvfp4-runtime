@@ -39,6 +39,14 @@ REPO_ROOT = Path(LATENTFLOW_ROOT)
 NVFP4_CACHE_ROOT = REPO_ROOT / "workspace" / "cache" / "nvfp4"
 
 
+# A state is kept this many tokens before the end of a prompt: the last tokens (the end of the turn
+# and the start of the reply) are not part of the next prompt, and the token before them may merge
+# differently once text follows it.
+_KEEP_BEFORE_END = 24
+# Tokens per chunk when a run of tokens is read by the linear-attention layers (see _delta_chunked).
+_DELTA_CHUNK = 64
+
+
 @dataclass(frozen=True)
 class Qwen35TextSpec:
     vocab_size: int = 248320
@@ -115,6 +123,9 @@ def _delta_step_or_seq(
         out = torch.einsum("bhk,bhkv->bhv", q[:, 0], memory).unsqueeze(1)
         return out, memory
 
+    if v_f.shape[1] >= _DELTA_CHUNK // 2:
+        return _delta_chunked(q, k, v_f, decay_log.float(), beta_f, memory)
+
     outs = []
     for t in range(v_f.shape[1]):
         memory = memory * decay[:, t, :, None, None]
@@ -123,6 +134,46 @@ def _delta_step_or_seq(
         memory = memory + k[:, t, :, :, None] * update[:, :, None, :]
         outs.append(torch.einsum("bhk,bhkv->bhv", q[:, t], memory))
     return torch.stack(outs, dim=1), memory
+
+
+def _delta_chunked(q: Tensor, k: Tensor, v: Tensor, decay_log: Tensor, beta: Tensor, memory: Tensor) -> tuple[Tensor, Tensor]:
+    """The same recurrence as the token-by-token loop, for a long run of tokens: the run is cut in
+    chunks of ``_DELTA_CHUNK``, what the tokens of a chunk do to each other is solved for all chunks
+    at once, and only the memory is carried from chunk to chunk. This is the chunked form of the
+    gated delta rule (Yang et al., Gated Delta Networks). All of q, k (normalised, per value head),
+    v, decay_log and beta are float32 and (batch, tokens, heads, ...).
+    """
+    size = _DELTA_CHUNK
+    batch, length, heads, value_dim = v.shape
+    pad = (size - length % size) % size
+    q, k, v = (F.pad(t.transpose(1, 2), (0, 0, 0, pad)) for t in (q, k, v))          # (B, H, T, D)
+    beta, decay_log = (F.pad(t.transpose(1, 2), (0, pad)) for t in (beta, decay_log))   # (B, H, T): padding neither decays nor writes
+    chunks = (length + pad) // size
+    q, k, v = (t.reshape(batch, heads, chunks, size, t.shape[-1]) for t in (q, k, v))
+    beta = beta.reshape(batch, heads, chunks, size)
+    log = decay_log.reshape(batch, heads, chunks, size).cumsum(-1)                       # decay from the chunk start, in logs
+    k_beta, v_beta = k * beta[..., None], v * beta[..., None]
+
+    between = (log[..., :, None] - log[..., None, :]).tril().exp().tril()                # decay from token j to token i >= j
+    upper = torch.ones(size, size, dtype=torch.bool, device=v.device).triu()
+    inner = -((k_beta @ k.transpose(-1, -2)) * between).masked_fill(upper, 0)
+    for i in range(1, size):                                                             # forward substitution, every chunk at once
+        row = inner[..., i, :i].clone()
+        inner[..., i, :i] = row + (row[..., None] * inner[..., :i, :i].clone()).sum(-2)
+    inner = inner + torch.eye(size, dtype=inner.dtype, device=inner.device)
+    written = inner @ v_beta
+    recalled = inner @ (k_beta * log.exp()[..., None])
+
+    out = torch.empty_like(written)
+    strictly_upper = upper.triu(1)
+    for c in range(chunks):
+        q_c, k_c, log_c = q[:, :, c], k[:, :, c], log[:, :, c]
+        new = written[:, :, c] - recalled[:, :, c] @ memory
+        within = (q_c @ k_c.transpose(-1, -2) * between[:, :, c]).masked_fill(strictly_upper, 0)
+        out[:, :, c] = (q_c * log_c.exp()[..., None]) @ memory + within @ new
+        memory = memory * log_c[..., -1, None, None].exp() + (k_c * (log_c[..., -1, None] - log_c).exp()[..., None]).transpose(-1, -2) @ new
+    out = out.reshape(batch, heads, chunks * size, value_dim)[:, :, :length].transpose(1, 2)
+    return out, memory
 
 
 class CachedLinearAttention(nn.Module):
@@ -207,10 +258,16 @@ class CachedFullAttention(nn.Module):
             v = torch.cat((past[1], v), dim=2)
         stored = (k, v)
         repeat = c.num_heads // c.num_kv_heads
+        # several new tokens after a kept state: each sees the kept ones and the new ones up to itself
+        allowed = None
+        if past is not None and length > 1:
+            total = k.shape[2]
+            allowed = torch.ones(length, total, dtype=torch.bool, device=x.device).tril(diagonal=total - length)
         out = F.scaled_dot_product_attention(
             q,
             k.repeat_interleave(repeat, dim=1),
             v.repeat_interleave(repeat, dim=1),
+            attn_mask=allowed,
             is_causal=past is None and length > 1,
         )
         gated = out.transpose(1, 2).reshape(batch, length, -1) * torch.sigmoid(gate.reshape(batch, length, -1).float()).to(
@@ -340,6 +397,9 @@ class Qwen35VLModel(nn.Module):
         self.language_model = Qwen35LanguageBackbone(text_spec)
         self.lm_head = None if text_spec.tie_word_embeddings else nn.Linear(text_spec.hidden_size, text_spec.vocab_size, bias=False)
         self.tokenizer: Qwen35TokenizerWrap | None = None
+        # States kept from earlier prompts, by name: (the tokens they cover, the per-layer state after them).
+        # A prompt that starts with the same tokens continues from there instead of being read again.
+        self._kept: dict[str, tuple[list[int], list[Any]]] = {}
 
     def attach(self, tokenizer: Qwen35TokenizerWrap) -> "Qwen35VLModel":
         self.tokenizer = tokenizer
@@ -353,6 +413,55 @@ class Qwen35VLModel(nn.Module):
         if self.lm_head is not None:
             return self.lm_head(hidden_last).float()
         return hidden_last.float() @ self.language_model.embed_tokens.weight.float().t()
+
+    def _read_prompt(
+        self,
+        ids: list[int],
+        embeddings: Tensor,
+        positions: Tensor,
+        mask: Tensor,
+        deepstack: list[Tensor] | None,
+        system_end: int,
+    ) -> tuple[Tensor, list[Any]]:
+        """Run the prompt through the model, continuing from a kept state when the prompt starts with
+        the tokens that state covers (the system prompt and tool list of the assistant, or the
+        conversation so far), and keeping states for the next prompt.
+
+        A state is kept at the end of the system block and a little before the end of the prompt.
+        States never cover a picture: what follows one depends on the picture, not only on its tokens.
+        """
+        total = len(ids)
+        pictures_at = mask.nonzero()
+        limit = int(pictures_at[0].item()) if pictures_at.numel() else total
+        start, cache = 0, None
+        for kept_ids, kept_cache in self._kept.values():
+            size = len(kept_ids)
+            if start < size <= min(limit, total - 1) and ids[:size] == kept_ids:
+                start, cache = size, kept_cache
+
+        system = self._kept.get("system")
+        marks = {}
+        if not (system and ids[: len(system[0])] == system[0] and len(system[0]) == system_end):
+            marks[system_end] = "system"
+        marks[total - _KEEP_BEFORE_END] = "recent"
+        stops = sorted(m for m in marks if start < m <= limit and m < total)
+
+        hidden = None
+        for stop in (*stops, total):
+            part = slice(start, stop)
+            with_pictures = bool(mask[part].any())
+            hidden, cache = self.language_model(
+                embeddings[:, part],
+                positions[:, part],
+                cache,
+                mask[part] if with_pictures else None,
+                deepstack if with_pictures else None,
+            )
+            if stop in marks:
+                self._kept[marks[stop]] = (ids[:stop], cache)
+            start = stop
+        assert hidden is not None
+        return hidden, cache
 
     @torch.no_grad()
     def generate(
@@ -378,6 +487,7 @@ class Qwen35VLModel(nn.Module):
 
         pic_counts = [rows * cols // (MERGE**2) for rows, cols in grids]
         ids = self.tokenizer.chat(pic_counts, text, system, thinking=thinking)
+        system_end = len(self.tokenizer.encode(f"<|im_start|>system\n{system}<|im_end|>\n")) if system else 0
         tensor = torch.tensor([ids], device=self.device)
         embeddings = self.language_model.embed_tokens(tensor)
         mask = tensor[0] == self.text_spec.image_token_id
@@ -390,7 +500,7 @@ class Qwen35VLModel(nn.Module):
 
         positions = _positions_for(ids, grids, self.text_spec.image_token_id, self.device)
         generator = torch.Generator(self.device).manual_seed(seed)
-        hidden, cache = self.language_model(embeddings, positions, None, mask, deepstack)
+        hidden, cache = self._read_prompt(ids, embeddings, positions, mask, deepstack, system_end)
         next_pos = int(positions.max().item()) + 1
         produced: list[int] = []
 

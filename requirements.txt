@@ -1,3 +1,5 @@
-# nvfp4_runtime needs no pip packages beyond LatentFlow's own dependencies
-# (torch, safetensors, tokenizers, pillow, fastapi, pydantic).
-# Nothing is installed from this file. Mirrors [project] dependencies in pyproject.toml.
+# One optional package beyond LatentFlow's own dependencies (torch, safetensors, tokenizers, pillow,
+# fastapi, pydantic): comfy-kitchen, whose CUDA kernel decodes NVFP4 weights several times faster
+# than the module's plain PyTorch decode. Without it the module still runs, slowly.
+# Mirrors [project] dependencies in pyproject.toml.
+comfy-kitchen>=0.2.42
